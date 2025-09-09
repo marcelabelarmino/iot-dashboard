@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitoramento de Umidade e Temperatura</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-6 flex items-center justify-center min-h-screen">
+
+    <div class="container max-w-4xl w-full space-y-6">
+
+        <div>
+            <h1 class="text-4xl font-bold text-gray-800">Dashboard de Monitoramento</h1>
+            <p class="text-xl text-gray-600">Umidade e Temperatura do Silo</p>
+        </div>
+
+        <div class="bg-white p-6 rounded-xl shadow-lg border border-gray-200">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-2xl font-semibold text-gray-700">📊 Gráfico de Dados</h2>
+                <button id="refresh-btn" class="bg-blue-600 text-white font-medium py-2 px-5 rounded-lg hover:bg-blue-700 transition-colors duration-300">
+                    Recarregar Dados
+                </button>
+            </div>
+            <div id="loading-chart" class="text-center text-gray-500 italic py-8">Carregando dados do ThingSpeak...</div>
+            <div class="relative h-96">
+                <canvas id="myChart" class="hidden"></canvas>
+            </div>
+            <p id="error-chart" class="hidden text-center text-red-500 font-medium mt-4">Erro ao carregar os dados.</p>
+        </div>
+
+        <div class="bg-white p-6 rounded-xl shadow-lg border border-gray-200">
+            <h2 class="text-2xl font-semibold text-gray-700 mb-4">📋 Tabela de Dados</h2>
+            <div class="overflow-x-auto">
+                <table id="data-table" class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Data</th>
+                            <th class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Umidade (%)</th>
+                            <th class="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Temperatura (°C)</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        <tr id="loading-table">
+                            <td colspan="3" class="px-6 py-4 whitespace-nowrap text-center text-sm italic text-gray-500">Carregando tabela...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const channel_id = 'CHANNEL_ID_HERE';
+        const api_key = 'API_KEY_HERE';       
+        
+        const url = `https://api.thingspeak.com/channels/${channel_id}/feeds.json?api_key=${api_key}&results=100`;
+
+        let myChart;
+        const loadingChart = document.getElementById('loading-chart');
+        const errorChart = document.getElementById('error-chart');
+        const chartCanvas = document.getElementById('myChart');
+        const refreshBtn = document.getElementById('refresh-btn');
+        const tableBody = document.querySelector('#data-table tbody');
+        const loadingTable = document.getElementById('loading-table');
+
+        async function fetchData() {
+            loadingChart.classList.remove('hidden');
+            loadingTable.classList.remove('hidden');
+            chartCanvas.classList.add('hidden');
+            errorChart.classList.add('hidden');
+            
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error('Erro na resposta da rede: ' + response.statusText);
+                }
+                const data = await response.json();
+                
+                const feeds = data.feeds || [];
+                if (feeds.length === 0) {
+                     loadingChart.textContent = 'Nenhum dado encontrado.';
+                     loadingTable.classList.add('hidden');
+                     return { labels: [], field1Data: [], field2Data: [] };
+                }
+
+                const filteredFeeds = feeds.filter(feed => feed.field1 !== null && feed.field2 !== null);
+                
+                const labels = filteredFeeds.map(feed => new Date(feed.created_at).toLocaleString('pt-BR'));
+                const humidityData = filteredFeeds.map(feed => parseFloat(feed.field1));
+                const temperatureData = filteredFeeds.map(feed => parseFloat(feed.field2));
+
+                updateTable(filteredFeeds);
+                
+                loadingChart.classList.add('hidden');
+                chartCanvas.classList.remove('hidden');
+                loadingTable.classList.add('hidden');
+                
+                return { labels, humidityData, temperatureData };
+
+            } catch (error) {
+                console.error('Erro ao buscar dados:', error);
+                loadingChart.textContent = '';
+                errorChart.textContent = `Erro ao carregar os dados: ${error.message}. Verifique seu Channel ID e API Key.`;
+                errorChart.classList.remove('hidden');
+                loadingTable.classList.add('hidden');
+                return { labels: [], humidityData: [], temperatureData: [] };
+            }
+        }
+
+        function renderChart(data) {
+            const ctx = chartCanvas.getContext('2d');
+            
+            if (myChart) {
+                myChart.destroy();
+            }
+
+            myChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: data.labels,
+                    datasets: [
+                        {
+                            label: 'Umidade (%)',
+                            data: data.humidityData,
+                            borderColor: 'rgb(59, 130, 246)',
+                            backgroundColor: 'rgba(59, 130, 246, 0.4)',
+                            borderWidth: 2,
+                            tension: 0.3
+                        },
+                        {
+                            label: 'Temperatura (°C)',
+                            data: data.temperatureData,
+                            borderColor: 'rgb(249, 115, 22)',
+                            backgroundColor: 'rgba(249, 115, 22, 0.4)',
+                            borderWidth: 2,
+                            tension: 0.3
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            display: true,
+                            title: {
+                                display: true,
+                                text: 'Tempo'
+                            }
+                        },
+                        y: {
+                            display: true,
+                            title: {
+                                display: true,
+                                text: 'Valor'
+                            }
+                        }
+                    },
+                    plugins: {
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.parsed.y !== null) {
+                                        label += context.parsed.y.toFixed(2);
+                                        if (context.dataset.label.includes('Umidade')) {
+                                            label += '%';
+                                        } else {
+                                            label += '°C';
+                                        }
+                                    }
+                                    return label;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateTable(feeds) {
+            tableBody.innerHTML = '';
+            if (feeds.length === 0) {
+                 const noDataRow = document.createElement('tr');
+                 noDataRow.innerHTML = `<td colspan="3" class="px-6 py-4 whitespace-nowrap text-center text-sm italic text-gray-500">Nenhum dado encontrado.</td>`;
+                 tableBody.appendChild(noDataRow);
+                 return;
+            }
+
+            feeds.forEach(feed => {
+                const row = document.createElement('tr');
+                const humidity = feed.field1 !== null ? `${parseFloat(feed.field1).toFixed(2)}%` : 'N/A';
+                const temperature = feed.field2 !== null ? `${parseFloat(feed.field2).toFixed(2)}°C` : 'N/A';
+                
+                row.innerHTML = `
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${new Date(feed.created_at).toLocaleString('pt-BR')}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${humidity}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${temperature}</td>
+                `;
+                tableBody.appendChild(row);
+            });
+        }
+
+        refreshBtn.addEventListener('click', async () => {
+            const data = await fetchData();
+            renderChart(data);
+        });
+
+        async function init() {
+            const data = await fetchData();
+            renderChart(data);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
